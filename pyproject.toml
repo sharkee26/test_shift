@@ -1,5 +1,5 @@
 [project]
-name = "test-shift"
+name = "test_shift"
 version = "0.1.0"
 description = ""
 authors = [

@@ -1,7 +1,11 @@
 from fastapi import FastAPI
+from fastapi import Depends
+from fastapi import HTTPException
+from fastapi.security import OAuth2PasswordRequestForm
 
 from app.db.database import Base
 from app.db.database import engine
+from app.db.dependencies import get_db
 
 from app.models.user import User
 from app.models.room import Room
@@ -9,33 +13,18 @@ from app.models.timeslot import TimeSlot
 from app.models.booking import Booking
 
 from sqlalchemy.orm import Session
-from fastapi import Depends
-
-from app.models.user import User
-
-from app.schemas.user import UserCreate
 
 from app.auth.auth import (
     create_access_token,
     hash_password,
-    verify_password
+    verify_password,
+    get_current_user,
+    admin_required
 )
 
-from app.db.dependencies import get_db
-
-from fastapi import HTTPException
-
-from app.auth.auth import get_current_user
-
-from fastapi.security import OAuth2PasswordRequestForm
-
-from app.models.room import Room
+from app.schemas.user import UserCreate
 from app.schemas.room import RoomCreate
-
-from app.auth.auth import admin_required
-
 from app.schemas.timeslot import TimeSlotCreate
-
 from app.schemas.booking import BookingCreate
 
 from datetime import date
@@ -59,18 +48,6 @@ def get_me(
     )
 ):
     return current_user
-
-@app.get("/rooms")
-def get_rooms(
-    db: Session = Depends(get_db)
-):
-    return db.query(Room).all()
-
-@app.get("/timeslots")
-def get_timeslots(
-    db: Session = Depends(get_db)
-):
-    return db.query(TimeSlot).all()
 
 @app.post("/auth/register")
 def register(
@@ -147,6 +124,12 @@ def login(
         "token_type": "bearer"
     }
 
+@app.get("/rooms")
+def get_rooms(
+    db: Session = Depends(get_db)
+):
+    return db.query(Room).all()
+
 @app.post("/rooms")
 def create_room(
     room: RoomCreate,
@@ -164,6 +147,12 @@ def create_room(
     db.refresh(new_room)
 
     return new_room
+
+@app.get("/timeslots")
+def get_timeslots(
+    db: Session = Depends(get_db)
+):
+    return db.query(TimeSlot).all()
 
 @app.post("/timeslots")
 def create_timeslot(
@@ -183,6 +172,87 @@ def create_timeslot(
     db.refresh(new_slot)
 
     return new_slot
+
+@app.get("/availability")
+def get_availability(
+    date: date,
+    db: Session = Depends(get_db)
+):
+    rooms = db.query(Room).all()
+
+    result = []
+
+    for room in rooms:
+
+        room_bookings = (
+            db.query(Booking)
+            .filter(
+                Booking.room_id == room.id,
+                Booking.booking_date == date
+            )
+            .all()
+        )
+
+        booked_slots = []
+
+        for booking in room_bookings:
+
+            slot = (
+                db.query(TimeSlot)
+                .filter(
+                    TimeSlot.id ==
+                    booking.timeslot_id
+                )
+                .first()
+            )
+
+            booked_slots.append({
+                "slot_id": slot.id,
+                "start_time": slot.start_time,
+                "end_time": slot.end_time
+            })
+
+        result.append({
+            "room_id": room.id,
+            "room_name": room.name,
+            "booked_slots": booked_slots
+        })
+
+    return result
+
+@app.get("/bookings")
+def get_bookings(
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user)
+):
+
+    if current_user["role"] == "admin":
+
+        bookings = (
+            db.query(Booking)
+            .all()
+        )
+
+        return bookings
+
+    user = (
+        db.query(User)
+        .filter(
+            User.username ==
+            current_user["username"]
+        )
+        .first()
+    )
+
+    bookings = (
+        db.query(Booking)
+        .filter(
+            Booking.user_id == user.id
+        )
+        .all()
+    )
+
+    return bookings
 
 @app.post("/bookings")
 def create_booking(
@@ -264,53 +334,6 @@ def create_booking(
 
     return new_booking
 
-@app.get("/availability")
-def get_availability(
-    date: date,
-    db: Session = Depends(get_db)
-):
-    rooms = db.query(Room).all()
-
-    result = []
-
-    for room in rooms:
-
-        room_bookings = (
-            db.query(Booking)
-            .filter(
-                Booking.room_id == room.id,
-                Booking.booking_date == date
-            )
-            .all()
-        )
-
-        booked_slots = []
-
-        for booking in room_bookings:
-
-            slot = (
-                db.query(TimeSlot)
-                .filter(
-                    TimeSlot.id ==
-                    booking.timeslot_id
-                )
-                .first()
-            )
-
-            booked_slots.append({
-                "slot_id": slot.id,
-                "start_time": slot.start_time,
-                "end_time": slot.end_time
-            })
-
-        result.append({
-            "room_id": room.id,
-            "room_name": room.name,
-            "booked_slots": booked_slots
-        })
-
-    return result
-
 @app.delete("/bookings/{booking_id}")
 def cancel_booking(
     booking_id: int,
@@ -356,37 +379,3 @@ def cancel_booking(
     return {
         "message": "Booking cancelled"
     }
-
-@app.get("/bookings")
-def get_bookings(
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
-):
-
-    if current_user["role"] == "admin":
-
-        bookings = (
-            db.query(Booking)
-            .all()
-        )
-
-        return bookings
-
-    user = (
-        db.query(User)
-        .filter(
-            User.username ==
-            current_user["username"]
-        )
-        .first()
-    )
-
-    bookings = (
-        db.query(Booking)
-        .filter(
-            Booking.user_id == user.id
-        )
-        .all()
-    )
-
-    return bookings
